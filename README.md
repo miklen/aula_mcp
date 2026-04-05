@@ -1,17 +1,17 @@
 # Aula MCP
 
-`aula-mcp` is a local Python MCP server for reading data from the Danish AULA platform with a real authenticated guardian session.
+`aula-mcp` is a local Python MCP server and integration toolkit for the Danish AULA platform. It handles authentication, session persistence, data collection, and normalization so AULA data can be queried from MCP clients or reused in local Python code.
 
-This repo is broader than a single Claude Desktop integration. It contains:
+The repository includes:
 
-- The MCP server itself
-- The interactive OAuth/MitID bootstrap flow used to capture durable session credentials
-- Session/state persistence logic
-- A normalized overview layer that merges several AULA-adjacent provider feeds
-- Packaging metadata for MCP bundle style clients
-- Tests and OpenSpec change history
+- An MCP server that exposes AULA tools over stdio
+- An interactive OAuth/MitID bootstrap flow for capturing reusable credentials
+- State management for tokens, cookies, and session recovery
+- Client code for AULA and several related provider integrations
+- A normalization layer for building a cleaner cross-source overview
+- Packaging metadata, tests, and spec history
 
-It is useful if you want to:
+Use it if you want to:
 
 - Plug AULA into an MCP-compatible client
 - Reuse the auth/session code for your own scripts or tools
@@ -29,11 +29,9 @@ At runtime, the server:
 5. Persists any new cookies returned by AULA so later requests keep working
 6. Returns JSON payloads over stdio using the MCP JSON-RPC protocol
 
-The project is intentionally local-first. It does not run a hosted service. Your MCP client starts the Python process on your machine.
+This is a local-first project. There is no hosted service; your MCP client starts the Python process on your machine.
 
-## Current MCP Tools
-
-The server currently exposes these MCP tools:
+## MCP Tools
 
 - `aula_get_auth_status`
 - `aula_begin_authentication`
@@ -43,7 +41,7 @@ The server currently exposes these MCP tools:
 - `aula_get_posts`
 - `aula_get_thread_messages`
 
-The overview tool is the broadest entry point. It builds a combined snapshot and normalizes it into a simpler structure with children, calendar events, messages, posts, notifications, important dates, birthdays, and selected provider-specific data.
+`aula_get_overview` is the broadest entry point. It builds a combined snapshot and returns a normalized structure with children, calendar events, messages, posts, notifications, important dates, birthdays, and selected provider data.
 
 ## Data Sources In Scope
 
@@ -72,7 +70,7 @@ Widget/provider integrations currently implemented in the client:
 - EasyIQ links
 - Docendo week plan
 
-Important detail: not every provider is available for every user. The client checks configured widget IDs from the active AULA profile before calling several provider endpoints.
+Not every provider is available for every user. The client checks configured widget IDs from the active AULA profile before calling provider endpoints.
 
 ## Repo Layout
 
@@ -87,17 +85,17 @@ Important detail: not every provider is available for every user. The client che
 - [`pyproject.toml`](/c:/Users/mikke/code/aula/pyproject.toml) defines the Python package and dependencies.
 - [`openspec/`](/c:/Users/mikke/code/aula/openspec) stores design/spec history for implemented changes.
 
-There are also several JSON capture/debug artifacts in the repo root such as `overview_requests.json` and `aula_sniff_results.json`. Treat them as implementation artifacts, not public API contracts.
+The repo root also contains JSON capture/debug artifacts such as `overview_requests.json` and `aula_sniff_results.json`. Treat them as implementation artifacts, not API contracts.
 
 ## Requirements
 
 - Python 3.11+
 - A Chromium-based browser available locally
-  - Windows and macOS are explicitly accounted for in browser discovery
-  - Other platforms rely on a browser being discoverable on `PATH`
 - Network access to AULA and the integrated provider endpoints
 
-Python dependency:
+Browser discovery explicitly handles Windows and macOS. Other platforms rely on a compatible browser on `PATH`.
+
+Runtime dependency:
 
 - `websocket-client>=1.8.0`
 
@@ -109,7 +107,7 @@ Using `pip`:
 python -m pip install -e .
 ```
 
-Or install just the required dependency manually if you are running from source without packaging:
+Or install the runtime dependency directly if you are running from source without packaging:
 
 ```powershell
 python -m pip install websocket-client
@@ -127,9 +125,9 @@ Or, after installation:
 aula-mcp
 ```
 
-The server speaks MCP over stdio. Running it directly in a terminal will appear mostly idle until a client sends JSON-RPC requests.
+The server speaks MCP over stdio. If you run it directly in a terminal it will sit idle until a client sends JSON-RPC requests.
 
-## MCP Client Configuration
+## MCP Configuration
 
 The checked-in [`.mcp.json`](/c:/Users/mikke/code/aula/.mcp.json) contains a minimal config:
 
@@ -145,13 +143,13 @@ The checked-in [`.mcp.json`](/c:/Users/mikke/code/aula/.mcp.json) contains a min
 }
 ```
 
-If your Python executable is not available as `python`, change the command to the correct interpreter path.
+If your Python executable is not available as `python`, change the command accordingly.
 
 ## Authentication Model
 
-This repo uses the Aula mobile OAuth/OIDC flow plus captured portal cookies.
+The repo uses the Aula mobile OAuth/OIDC flow plus captured portal cookies.
 
-The intended flow is:
+Typical flow:
 
 1. Start the server from your MCP client
 2. Call `aula_get_auth_status`
@@ -159,26 +157,20 @@ The intended flow is:
 4. Complete MitID login in the browser window opened by `aula_oauth_capture.py`
 5. Call `aula_get_auth_status` again or retry your data tool
 
-### Why both tokens and cookies matter
-
-This is one of the key implementation details in the repo.
+### Why Tokens And Cookies Both Matter
 
 - A refresh token is the durable credential used to mint short-lived access tokens
 - Some AULA endpoints still rely on portal cookies such as `PHPSESSID` and `Csrfp-Token`
 - Successful AULA requests can return new `Set-Cookie` headers, and those cookies must be persisted
 - Message and post access can break if you treat OAuth access tokens as the only required state
 
-This is why the client merges returned cookies back into saved session state.
+That is why the client merges returned cookies back into saved session state.
 
 ## Session State And Files
 
-By default, the server stores session state in:
+By default, the server stores session state in `.aula-mcp/session.json`.
 
-- `.aula-mcp/session.json`
-
-If that directory is not writable, it falls back to:
-
-- `.aula-mcp-state/session.json`
+If that directory is not writable, it falls back to `.aula-mcp-state/session.json`.
 
 You can override the path with:
 
@@ -186,13 +178,13 @@ You can override the path with:
 $env:AULA_MCP_STATE_FILE="C:\path\to\session.json"
 ```
 
-Backward compatibility behavior:
+Backward-compatibility behavior:
 
 - If `tokens.json` exists, it can be imported as legacy state
 - If `tokens.json` is newer than the active state file, it wins on load
 - A successful interactive login also writes `tokens.json`
 
-Files/directories you should understand before using this repo:
+Files and directories worth knowing:
 
 - `.aula-mcp/` and `.aula-mcp-state/` contain real session data
 - `tokens.json` may contain live tokens and cookies
@@ -215,9 +207,9 @@ If browser discovery fails, update the script or ensure the browser binary is av
 
 ## Using The Python Code Outside MCP
 
-This repo is also usable as a plain Python library, even though it is not polished as a general-purpose SDK.
+The code is also usable directly from Python, although it is not packaged as a polished public SDK.
 
-Examples of direct use:
+Typical direct use:
 
 - Use `AuthManager` to inspect or refresh saved auth state
 - Use `AulaClient` to call AULA endpoints directly
@@ -236,7 +228,7 @@ overview = normalize_overview(snapshot)
 print(overview["messages"]["unread_threads"])
 ```
 
-Be aware that the internal client code is implementation-driven. Function names and output details are more stable than one-off experiments, but this repo is not yet versioned like a public SDK.
+The internal client code is implementation-driven. It is reusable, but it is not versioned like a public SDK.
 
 ## Local Development
 
@@ -246,7 +238,7 @@ Run tests with:
 python -m unittest tests.test_aula_mcp
 ```
 
-Areas already covered by tests include:
+Tests currently cover:
 
 - State file selection and round-tripping
 - Legacy token import behavior
@@ -258,16 +250,16 @@ Areas already covered by tests include:
 
 ## Limitations And Assumptions
 
-- AULA endpoints used here are undocumented and may change without notice.
-- Provider integrations depend on widget configuration in the authenticated AULA account.
-- Some provider endpoints are best-effort and may fail independently of core AULA auth.
-- The current MCP tool surface is smaller than the full internal client capability.
-- The server is designed around a guardian-style profile context.
-- The project currently depends on real browser-based interactive login for initial bootstrap.
+- AULA endpoints used here are undocumented and may change without notice
+- Provider integrations depend on widget configuration in the authenticated AULA account
+- Some provider endpoints are best-effort and may fail independently of core AULA auth
+- The MCP tool surface is smaller than the full internal client capability
+- The server is designed around a guardian-style profile context
+- Initial bootstrap still depends on a real browser-based interactive login
 
 ## Extending The Repo
 
-If you want to add more MCP tools or reuse more of the client surface:
+To add more MCP tools or expose more of the client surface:
 
 1. Add or expose behavior in [`aula_mcp/client.py`](/c:/Users/mikke/code/aula/aula_mcp/client.py)
 2. Decide whether raw output or normalized output is more useful
@@ -275,7 +267,7 @@ If you want to add more MCP tools or reuse more of the client surface:
 4. Add tests in [`tests/test_aula_mcp.py`](/c:/Users/mikke/code/aula/tests/test_aula_mcp.py)
 5. If you use the existing OpenSpec workflow, update the relevant spec/change artifacts in [`openspec/`](/c:/Users/mikke/code/aula/openspec)
 
-When changing auth behavior, be careful not to regress these repo invariants:
+When changing auth behavior, keep these invariants intact:
 
 - OAuth refresh tokens are the durable login path
 - Session cookies still need to be persisted after successful API calls
@@ -284,7 +276,7 @@ When changing auth behavior, be careful not to regress these repo invariants:
 
 ## Packaging
 
-The repo includes bundle metadata in [`manifest.json`](/c:/Users/mikke/code/aula/manifest.json) for clients that understand MCP bundle packaging.
+The repo includes bundle metadata in [`manifest.json`](/c:/Users/mikke/code/aula/manifest.json) for clients that support MCP bundle packaging.
 
 Notable packaging facts:
 
@@ -303,8 +295,8 @@ Notable packaging facts:
 
 ## Acknowledgment
 
-This project was developed with inspiration from [`scaarup/aula`](https://github.com/scaarup/aula), which was useful as a reference point while exploring AULA integration behavior.
+This project was developed with inspiration from [`scaarup/aula`](https://github.com/scaarup/aula), which was a useful reference while exploring AULA integration behavior.
 
 ## Status
 
-The core auth/session path and main overview-related sources are implemented and tested locally. This repo is in the useful-but-experimental category: practical enough to run and extend, but still tightly coupled to AULA's undocumented behavior and real-world portal quirks.
+The core auth/session path and main overview-related sources are implemented and tested locally. The project is useful today, but still tied to AULA's undocumented behavior and portal quirks.
