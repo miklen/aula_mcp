@@ -1,0 +1,9 @@
+.aula-mcp/
+.aula-mcp-state/
+.claude/settings.local.json
+__pycache__/
+*.pyc
+tokens.json
+aula_sniff_results.json
+overview_requests.json
+aula_calendar_requests.json

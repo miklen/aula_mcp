@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "aula": {
+      "command": "python",
+      "args": ["-m", "aula_mcp"],
+      "cwd": "."
+    }
+  }
+}

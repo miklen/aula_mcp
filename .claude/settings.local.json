@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python:*)",
+      "Bash(curl -s \"https://api.github.com/repos/scaarup/aula/git/trees/main?recursive=1\")",
+      "Bash(python3 -c \"import sys,json; data=json.load\\(sys.stdin\\); [print\\(item[''''path'''']\\) for item in data.get\\(''''tree'''',[]\\) if item[''''type'''']==''''blob'''']\")",
+      "Bash(curl -s https://api.github.com/repos/scaarup/aula/git/trees/main?recursive=1)",
+      "WebFetch(domain:raw.githubusercontent.com)",
+      "Bash(gh api:*)",
+      "WebFetch(domain:github.com)",
+      "Bash(curl -s \"https://raw.githubusercontent.com/scaarup/aula/refs/heads/main/custom_components/aula/aula_login_client/client.py\")"
+    ]
+  },
+  "enabledMcpjsonServers": [
+    "aula"
+  ]
+}
