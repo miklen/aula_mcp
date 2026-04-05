@@ -1,0 +1,50 @@
+{
+  "manifest_version": "0.3",
+  "name": "aula-mcp",
+  "display_name": "Aula MCP",
+  "version": "0.1.0",
+  "description": "Local MCP server for authenticated AULA access with interactive MitID bootstrap and refresh-token reuse.",
+  "author": {
+    "name": "Aula MCP Maintainers"
+  },
+  "server": {
+    "type": "python",
+    "entry_point": "aula_mcp/__main__.py",
+    "mcp_config": {
+      "command": "python3",
+      "args": [
+        "-m",
+        "aula_mcp"
+      ],
+      "env": {
+        "PYTHONPATH": "${__dirname}"
+      },
+      "platform_overrides": {
+        "win32": {
+          "command": "python",
+          "args": [
+            "-m",
+            "aula_mcp"
+          ]
+        }
+      }
+    }
+  },
+  "compatibility": {
+    "platforms": [
+      "darwin",
+      "win32"
+    ],
+    "runtimes": {
+      "python": ">=3.11"
+    }
+  },
+  "keywords": [
+    "aula",
+    "school",
+    "education",
+    "mcp",
+    "mitid"
+  ],
+  "license": "MIT"
+}

@@ -2,6 +2,8 @@
 
 Local Python MCP server for authenticated AULA access.
 
+This repository also includes a root `manifest.json` for Claude Desktop MCP Bundle packaging.
+
 ## Run
 
 ```powershell
@@ -24,6 +26,13 @@ python -m aula_mcp
 
 The same config is checked in as `.mcp.json`.
 If your machine does not expose Python as `python`, change `command` to the correct local interpreter, for example `python3`.
+
+## Claude Desktop Packaging
+
+For Claude Desktop extension packaging, the repository includes:
+
+- `manifest.json` for MCP Bundle metadata
+- `pyproject.toml` for UV-managed Python dependencies
 
 ## Authentication flow
 
