@@ -5,6 +5,7 @@ import os
 import shutil
 import time
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
@@ -400,6 +401,56 @@ class ClientTests(unittest.TestCase):
                 client._handle_auth_failure(state, 401)
         self.assertEqual(state.access_token, "")
         self.assertFalse(state.reauth_required)
+
+    def test_request_json_primes_session_after_refresh(self) -> None:
+        client = AulaClient()
+        original_state = AulaState(access_token="stale-token", refresh_token="refresh-token", expires_at=123)
+        refreshed_state = AulaState(access_token="fresh-token", refresh_token="refresh-token-2", expires_at=456)
+
+        http_error = urllib.error.HTTPError(
+            "https://www.aula.dk/api/v23/?method=posts.getAllPosts",
+            403,
+            "Forbidden",
+            hdrs=None,
+            fp=None,
+        )
+
+        call_count = {"count": 0}
+
+        class FakeHeaders:
+            def get_all(self, _name: str) -> list[str]:
+                return []
+
+        class FakeResponse:
+            headers = FakeHeaders()
+
+            def read(self) -> bytes:
+                return b'{"data":{"posts":[]}}'
+
+            def __enter__(self) -> "FakeResponse":
+                return self
+
+            def __exit__(self, exc_type, exc, tb) -> None:
+                return None
+
+        def fake_urlopen(_request, timeout=30):
+            call_count["count"] += 1
+            if call_count["count"] == 1:
+                raise http_error
+            return FakeResponse()
+
+        with patch.object(client, "_invalidate_access_token", return_value=original_state):
+            with patch.object(client.auth, "refresh_access_token", return_value=refreshed_state):
+                with patch.object(client, "_prime_refreshed_session") as prime_session:
+                    with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                        result = client._request_json(
+                            "GET",
+                            "https://www.aula.dk/api/v23/?method=posts.getAllPosts&access_token=stale-token",
+                            state=original_state,
+                        )
+
+        self.assertEqual(result, {"data": {"posts": []}})
+        prime_session.assert_called_once_with(refreshed_state)
 
     def test_decode_jwt_payload_extracts_subject(self) -> None:
         client = AulaClient()

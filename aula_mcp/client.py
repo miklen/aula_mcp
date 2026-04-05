@@ -160,6 +160,27 @@ class AulaClient:
         self.auth.save(state)
         raise AuthRequiredError(state.last_error)
 
+    def _prime_refreshed_session(self, state: AulaState) -> None:
+        # A freshly refreshed OAuth token is not always enough for all Aula APIs.
+        # Rebuilding profile context immediately after refresh helps mint the
+        # portal cookies that endpoints like posts/messages expect.
+        self._cached_context = None
+        try:
+            api_base, profiles = self._find_api_base_with_profiles(state)
+            profile_context_response = self._request_json(
+                "GET",
+                self._append_access_token(f"{api_base}?method=profiles.getProfileContext&portalrole=guardian", state),
+                state=state,
+                retry_on_auth_failure=False,
+            )
+            self._cached_context = AulaContext(
+                api_base=api_base,
+                profiles=profiles,
+                profile_context=(profile_context_response.get("data") or {}),
+            )
+        except Exception:
+            self._cached_context = None
+
     def _request_json(
         self,
         method: str,
@@ -186,6 +207,7 @@ class AulaClient:
                 if retry_on_auth_failure and state.usable_refresh_token:
                     self._invalidate_access_token(state)
                     refreshed = self.auth.refresh_access_token(state)
+                    self._prime_refreshed_session(refreshed)
                     refreshed_url = self._append_access_token(self._strip_access_token(url), refreshed)
                     return self._request_json(
                         method,
