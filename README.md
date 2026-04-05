@@ -85,8 +85,6 @@ Not every provider is available for every user. The client checks configured wid
 - [`pyproject.toml`](/c:/Users/mikke/code/aula/pyproject.toml) defines the Python package and dependencies.
 - [`openspec/`](/c:/Users/mikke/code/aula/openspec) stores design/spec history for implemented changes.
 
-The repo root also contains JSON capture/debug artifacts such as `overview_requests.json` and `aula_sniff_results.json`. Treat them as implementation artifacts, not API contracts.
-
 ## Requirements
 
 - Python 3.11+
