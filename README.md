@@ -43,6 +43,59 @@ This is a local-first project. There is no hosted service; your MCP client start
 
 `aula_get_overview` is the broadest entry point. It builds a combined snapshot and returns a normalized structure with children, calendar events, messages, posts, notifications, important dates, birthdays, and selected provider data.
 
+## Attachment Resources
+
+`aula_get_posts` and `aula_get_thread_messages` expose valid file attachments as
+descriptors rather than returning Aula's short-lived signed download URLs:
+
+```json
+{
+  "id": "731",
+  "file_name": "weekly-letter.pdf",
+  "mime_type": "application/octet-stream",
+  "size_bytes": null,
+  "resource_uri": "aula://attachments/post/4821/731"
+}
+```
+
+The MIME type and size are unknown until Aula returns the download response, so
+descriptor defaults can be `application/octet-stream` and `null`. Supported
+parents are news posts and individual messages in a message thread. Message
+resource URIs include thread and message provenance:
+
+```text
+aula://attachments/message/{thread_id}/{message_id}/{attachment_id}
+```
+
+To read a file, send its descriptor URI through MCP `resources/read`. A
+successful response contains the same URI, the detected media type, and a base64
+`blob`:
+
+```json
+{
+  "method": "resources/read",
+  "params": {
+    "uri": "aula://attachments/post/4821/731"
+  }
+}
+```
+
+Attachments are deliberately not exposed through `resources/list`; discover
+them through the relevant post or thread-message tool. Every read re-fetches the
+identified parent, verifies that the current user can still access it, confirms
+that the attachment belongs to it, and resolves a fresh internal download URL.
+Signed upstream URLs are never returned by the MCP server.
+
+Each decoded attachment is limited to **25 MiB**. The server rejects oversized
+declared responses and aborts streamed responses that cross the limit. Downloads
+must remain on the confirmed HTTPS Aula media host and are held in memory only;
+the server does not persist attachment bytes to disk.
+
+Attachment files can contain sensitive information about children, families,
+and schools. Reading a resource sends its document content to the connected MCP
+client and, depending on that client's configuration, potentially its AI
+provider. Only read attachments you intend to share with that client/provider.
+
 ## Data Sources In Scope
 
 Direct AULA API coverage includes:

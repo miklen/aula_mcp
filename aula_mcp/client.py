@@ -14,6 +14,7 @@ from typing import Any
 from urllib.parse import parse_qsl, quote, urlencode, urlparse, urlunparse
 
 from .auth import AuthManager, AuthRequiredError
+from .attachments import AttachmentResource
 from .config import (
     AULA_API_BASE,
     DEFAULT_API_VERSION,
@@ -32,6 +33,35 @@ class AulaApiError(RuntimeError):
     pass
 
 
+class AttachmentNotFoundError(AulaApiError):
+    pass
+
+
+class AttachmentUnavailableError(AulaApiError):
+    pass
+
+
+class UnsafeAttachmentUrlError(AulaApiError):
+    pass
+
+
+class AttachmentTooLargeError(AulaApiError):
+    pass
+
+
+@dataclass(frozen=True)
+class ResolvedAttachment:
+    id: str
+    file_name: str | None
+    url: str
+
+
+@dataclass(frozen=True)
+class DownloadedAttachment:
+    content: bytes
+    mime_type: str
+
+
 @dataclass
 class AulaContext:
     api_base: str
@@ -40,6 +70,11 @@ class AulaContext:
 
 
 class AulaClient:
+    MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+    ATTACHMENT_CHUNK_BYTES = 64 * 1024
+    MAX_ATTACHMENT_PARENT_PAGES = 10
+    ATTACHMENT_HOSTS = frozenset({"media-prod.aula.dk"})
+
     def __init__(self, auth_manager: AuthManager | None = None):
         self.auth = auth_manager or AuthManager()
         self._cached_context: AulaContext | None = None
@@ -202,9 +237,9 @@ class AulaClient:
                 self._merge_cookies(state, response.headers.get_all("Set-Cookie") or [], url)
                 content = response.read().decode("utf-8")
         except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")
             if exc.code in {401, 403}:
                 if retry_on_auth_failure and state.usable_refresh_token:
+                    exc.close()
                     self._invalidate_access_token(state)
                     refreshed = self.auth.refresh_access_token(state)
                     self._prime_refreshed_session(refreshed)
@@ -217,14 +252,16 @@ class AulaClient:
                         extra_headers=extra_headers,
                         retry_on_auth_failure=False,
                     )
+                exc.close()
                 self._handle_auth_failure(state, exc.code)
-            raise AulaApiError(f"HTTP {exc.code}: {body[:500]}") from exc
-        except urllib.error.URLError as exc:
-            raise AulaApiError(f"Network error while calling {url}: {exc}") from exc
+            exc.close()
+            raise AulaApiError(f"AULA API request failed with HTTP {exc.code}.") from exc
+        except urllib.error.URLError:
+            raise AulaApiError("AULA API network request failed.") from None
         try:
             return json.loads(content)
         except json.JSONDecodeError as exc:
-            raise AulaApiError(f"Expected JSON from {url}, got: {content[:500]}") from exc
+            raise AulaApiError("AULA API returned an invalid JSON response.") from exc
 
     def _find_api_base_with_profiles(self, state: AulaState) -> tuple[str, list]:
         """Return (api_base_url, profiles_list) — profiles come free from the version probe."""
@@ -594,6 +631,155 @@ class AulaClient:
             **{"institutionProfileIds[]": institution_profile_ids},
         )
         return (response.get("data") or {}).get("posts") or []
+
+    def resolve_attachment(self, resource: AttachmentResource) -> ResolvedAttachment:
+        if resource.parent_type == "post" and resource.post_id is not None:
+            return self._resolve_post_attachment(resource.post_id, resource.attachment_id)
+        if (
+            resource.parent_type == "message"
+            and resource.thread_id is not None
+            and resource.message_id is not None
+        ):
+            return self._resolve_message_attachment(
+                resource.thread_id,
+                resource.message_id,
+                resource.attachment_id,
+            )
+        raise AttachmentNotFoundError("Attachment resource not found.")
+
+    def _resolve_post_attachment(self, post_id: str, attachment_id: str) -> ResolvedAttachment:
+        page_size = 100
+        for page in range(self.MAX_ATTACHMENT_PARENT_PAGES):
+            posts = self.get_posts(limit=page_size, index=page * page_size)
+            for post in posts:
+                if isinstance(post, dict) and str(post.get("id")) == post_id:
+                    return self._attachment_from_parent(post, attachment_id)
+            if len(posts) < page_size:
+                break
+        raise AttachmentNotFoundError("Attachment parent not found.")
+
+    def _resolve_message_attachment(
+        self,
+        thread_id: str,
+        message_id: str,
+        attachment_id: str,
+    ) -> ResolvedAttachment:
+        page_size = 100
+        for page in range(self.MAX_ATTACHMENT_PARENT_PAGES):
+            response = self.get_thread_messages(thread_id, page=page, page_size=page_size)
+            data = response.get("data") or {}
+            if isinstance(data, list):
+                messages = data
+            else:
+                messages = data.get("messages") or data.get("items") or []
+            for message in messages:
+                if isinstance(message, dict) and str(message.get("id")) == message_id:
+                    return self._attachment_from_parent(message, attachment_id)
+            if len(messages) < page_size:
+                break
+        raise AttachmentNotFoundError("Attachment parent not found.")
+
+    def _attachment_from_parent(
+        self,
+        parent: dict[str, Any],
+        attachment_id: str,
+    ) -> ResolvedAttachment:
+        attachments = parent.get("attachments")
+        if not isinstance(attachments, list):
+            attachments = []
+        for attachment in attachments:
+            if not isinstance(attachment, dict) or str(attachment.get("id")) != attachment_id:
+                continue
+            file_metadata = attachment.get("file")
+            if not isinstance(file_metadata, dict):
+                file_metadata = {}
+            url = file_metadata.get("url")
+            if not isinstance(url, str) or not url:
+                raise AttachmentUnavailableError("Attachment download is unavailable.")
+            file_name = attachment.get("name") or file_metadata.get("name")
+            return ResolvedAttachment(
+                id=attachment_id,
+                file_name=str(file_name) if file_name not in {None, ""} else None,
+                url=url,
+            )
+        raise AttachmentNotFoundError("Attachment not found on parent.")
+
+    def download_attachment(self, resource: AttachmentResource) -> DownloadedAttachment:
+        resolved = self.resolve_attachment(resource)
+        state = self._authorized_state()
+        return self._request_attachment_bytes(resolved.url, state)
+
+    def _validate_attachment_url(self, url: str) -> None:
+        try:
+            parsed = urlparse(url)
+            port = parsed.port
+        except ValueError as exc:
+            raise UnsafeAttachmentUrlError("Attachment download target is not trusted.") from exc
+        if (
+            parsed.scheme != "https"
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.hostname not in self.ATTACHMENT_HOSTS
+            or port not in {None, 443}
+        ):
+            raise UnsafeAttachmentUrlError("Attachment download target is not trusted.")
+
+    def _request_attachment_bytes(
+        self,
+        url: str,
+        state: AulaState,
+    ) -> DownloadedAttachment:
+        self._validate_attachment_url(url)
+        client = self
+
+        class ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                client._validate_attachment_url(newurl)
+                return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+        headers = self._build_headers(state, url, {"Accept": "*/*"})
+        request = urllib.request.Request(url, headers=headers, method="GET")
+        response = None
+        try:
+            opener = urllib.request.build_opener(ValidatingRedirectHandler())
+            response = opener.open(request, timeout=30)
+            declared_length = response.headers.get("Content-Length")
+            if declared_length:
+                try:
+                    length = int(declared_length)
+                except ValueError:
+                    length = -1
+                if length > self.MAX_ATTACHMENT_BYTES:
+                    raise AttachmentTooLargeError("Attachment exceeds the 25 MiB limit.")
+
+            body = bytearray()
+            while True:
+                chunk = response.read(self.ATTACHMENT_CHUNK_BYTES)
+                if not chunk:
+                    break
+                body.extend(chunk)
+                if len(body) > self.MAX_ATTACHMENT_BYTES:
+                    raise AttachmentTooLargeError("Attachment exceeds the 25 MiB limit.")
+
+            raw_content_type = response.headers.get("Content-Type") or ""
+            mime_type = raw_content_type.partition(";")[0].strip().lower()
+            if not mime_type or "/" not in mime_type:
+                mime_type = "application/octet-stream"
+            return DownloadedAttachment(bytes(body), mime_type)
+        except (AttachmentTooLargeError, UnsafeAttachmentUrlError):
+            raise
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            raise AttachmentUnavailableError(
+                f"Attachment download failed with HTTP {exc.code}."
+            ) from exc
+        except (urllib.error.URLError, TimeoutError):
+            raise AttachmentUnavailableError("Attachment download failed.") from None
+        except Exception:
+            raise AttachmentUnavailableError("Attachment download failed.") from None
+        finally:
+            if response is not None:
+                response.close()
 
     def get_notifications(self) -> list[Any]:
         state = self._authorized_state()

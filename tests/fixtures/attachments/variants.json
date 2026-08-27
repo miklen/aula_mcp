@@ -1,0 +1,19 @@
+{
+  "missing_optional_metadata": {
+    "id": "minimal-id",
+    "file": {
+      "url": "https://media-prod.aula.dk/synthetic/minimal?Signature=REDACTED"
+    }
+  },
+  "malformed_entries": [
+    null,
+    {},
+    {"name": "missing-id.pdf"},
+    {"id": "", "file": {"url": "https://media-prod.aula.dk/synthetic/empty-id"}}
+  ],
+  "unavailable_download_references": [
+    {"id": "missing-file"},
+    {"id": "missing-url", "file": {}},
+    {"id": "expired-url", "file": {"url": ""}}
+  ]
+}

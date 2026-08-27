@@ -1,11 +1,20 @@
 from __future__ import annotations
 
+import base64
 import json
 import sys
 from typing import Any
 
+from .attachments import decorate_post, decorate_thread_messages, parse_attachment_uri
 from .auth import AuthManager, AuthRequiredError
-from .client import AulaApiError, AulaClient
+from .client import (
+    AttachmentNotFoundError,
+    AttachmentTooLargeError,
+    AttachmentUnavailableError,
+    AulaApiError,
+    AulaClient,
+    UnsafeAttachmentUrlError,
+)
 from .normalize import normalize_overview
 
 SERVER_INFO = {"name": "aula-mcp", "version": "0.1.0"}
@@ -97,6 +106,48 @@ class McpServer:
             "isError": is_error,
         }
 
+    def _read_resource(self, uri: Any) -> dict[str, Any]:
+        resource = parse_attachment_uri(uri)
+        downloaded = self.client.download_attachment(resource)
+        return {
+            "contents": [
+                {
+                    "uri": uri,
+                    "mimeType": downloaded.mime_type,
+                    "blob": base64.b64encode(downloaded.content).decode("ascii"),
+                }
+            ]
+        }
+
+    def _resource_error(self, request_id: Any, error: Exception) -> dict[str, Any]:
+        data = None
+        if isinstance(error, ValueError):
+            code = -32602
+            message = "Invalid attachment resource URI."
+        elif isinstance(error, AuthRequiredError):
+            code = -32001
+            message = "AULA authentication is required; reauthentication is required."
+            data = {
+                "reauth_required": True,
+                "hint": "Call aula_begin_authentication, complete MitID, then retry.",
+            }
+        elif isinstance(error, AttachmentNotFoundError):
+            code = -32002
+            message = "Attachment resource not found."
+        elif isinstance(error, UnsafeAttachmentUrlError):
+            code = -32003
+            message = "Attachment download target is not trusted."
+        elif isinstance(error, AttachmentTooLargeError):
+            code = -32004
+            message = "Attachment exceeds the 25 MiB limit."
+        else:
+            code = -32005
+            message = "Attachment resource is unavailable."
+        payload: dict[str, Any] = {"code": code, "message": message}
+        if data is not None:
+            payload["data"] = data
+        return {"jsonrpc": "2.0", "id": request_id, "error": payload}
+
     def call_tool(self, name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
         args = arguments or {}
         try:
@@ -119,12 +170,23 @@ class McpServer:
             if name == "aula_get_posts":
                 limit = int(args.get("limit", 10))
                 index = int(args.get("index", 0))
-                return self._tool_result(self.client.get_posts(limit=limit, index=index))
+                posts = self.client.get_posts(limit=limit, index=index)
+                return self._tool_result([
+                    decorate_post(post) if isinstance(post, dict) else post
+                    for post in posts
+                ])
             if name == "aula_get_thread_messages":
                 thread_id = args.get("thread_id")
                 page = int(args.get("page", 0))
                 page_size = int(args.get("page_size", 50))
-                return self._tool_result(self.client.get_thread_messages(thread_id, page=page, page_size=page_size))
+                messages = self.client.get_thread_messages(
+                    thread_id,
+                    page=page,
+                    page_size=page_size,
+                )
+                return self._tool_result(
+                    decorate_thread_messages(messages, thread_id=thread_id)
+                )
             return self._tool_result({"error": f"Unknown tool: {name}"}, is_error=True)
         except AuthRequiredError as exc:
             return self._tool_result(
@@ -152,7 +214,7 @@ class McpServer:
                 "result": {
                     "protocolVersion": PROTOCOL_VERSION,
                     "serverInfo": SERVER_INFO,
-                    "capabilities": {"tools": {}},
+                    "capabilities": {"tools": {}, "resources": {}},
                 },
             }
         if method == "ping":
@@ -169,6 +231,23 @@ class McpServer:
             name = params.get("name")
             arguments = params.get("arguments") or {}
             return {"jsonrpc": "2.0", "id": request_id, "result": self.call_tool(name, arguments)}
+        if method == "resources/read":
+            try:
+                params = request.get("params")
+                if not isinstance(params, dict):
+                    raise ValueError("Missing resource parameters")
+                result = self._read_resource(params.get("uri"))
+                return {"jsonrpc": "2.0", "id": request_id, "result": result}
+            except (
+                ValueError,
+                AuthRequiredError,
+                AttachmentNotFoundError,
+                UnsafeAttachmentUrlError,
+                AttachmentTooLargeError,
+                AttachmentUnavailableError,
+                AulaApiError,
+            ) as exc:
+                return self._resource_error(request_id, exc)
         return {
             "jsonrpc": "2.0",
             "id": request_id,

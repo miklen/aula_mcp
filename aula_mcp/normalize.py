@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
+
+from .attachments import attachment_descriptors
 
 
 def _coerce_list(value: Any) -> list[Any]:
@@ -126,13 +128,19 @@ def normalize_overview(snapshot: dict[str, Any]) -> dict[str, Any]:
     # Posts (task 4.1)
     normalized_posts = []
     for post in _coerce_list(snapshot.get("posts")):
+        raw_attachments = _coerce_list(post.get("attachments"))
         normalized_posts.append({
             "id": post.get("id"),
             "title": post.get("title"),
             "html_content": (post.get("content") or {}).get("html"),
             "published_at": post.get("publishedAt"),
             "author": (post.get("author") or {}).get("name"),
-            "attachment_count": len(_coerce_list(post.get("attachments"))),
+            "attachment_count": len(raw_attachments),
+            "attachments": attachment_descriptors(
+                raw_attachments,
+                parent_type="post",
+                post_id=post.get("id"),
+            ),
         })
 
     # Notifications (task 4.2)
@@ -321,7 +329,7 @@ def normalize_overview(snapshot: dict[str, Any]) -> dict[str, Any]:
     normalized_threads.sort(key=lambda item: item.get("last_message_at") or "", reverse=True)
 
     return {
-        "generated_at": snapshot.get("generated_at") or datetime.utcnow().isoformat(),
+        "generated_at": snapshot.get("generated_at") or datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
         "days_ahead": snapshot.get("days_ahead", 14),
         "available_widgets": _coerce_list(snapshot.get("available_widgets")),
         "provider_support": dict(snapshot.get("provider_support") or {}),

@@ -1,0 +1,52 @@
+{
+  "parent_lookup": {
+    "method": "posts.getAllPosts",
+    "pagination": {"index": 0, "limit": 100}
+  },
+  "post": {
+    "id": "post/42",
+    "title": "Synthetic post",
+    "content": {"html": "<p>Synthetic fixture</p>"},
+    "attachments": [
+      {
+        "id": "attachment 7",
+        "name": "example.pdf",
+        "status": "PUBLISHED",
+        "file": {
+          "id": "file-7",
+          "bucket": "synthetic-bucket",
+          "key": "synthetic/key/example.pdf",
+          "url": "https://media-prod.aula.dk/synthetic/key/example.pdf?Expires=REDACTED&Key-Pair-Id=REDACTED&Signature=REDACTED&response-content-disposition=REDACTED&response-content-type=REDACTED",
+          "created": "2026-01-01T00:00:00Z",
+          "name": "example.pdf",
+          "scanningStatus": "CLEAN"
+        },
+        "link": null,
+        "media": null,
+        "document": null
+      }
+    ]
+  },
+  "download_trace": {
+    "request": {
+      "method": "GET",
+      "scheme": "https",
+      "host": "media-prod.aula.dk",
+      "has_url_credentials": false,
+      "query_keys": [
+        "Expires",
+        "Key-Pair-Id",
+        "Signature",
+        "response-content-disposition",
+        "response-content-type"
+      ],
+      "auth_context": ["Aula domain cookies", "CSRF token", "Origin", "Referer"]
+    },
+    "redirects": [],
+    "response": {
+      "status": 200,
+      "content_type": "application/pdf",
+      "content_length": 35378
+    }
+  }
+}
